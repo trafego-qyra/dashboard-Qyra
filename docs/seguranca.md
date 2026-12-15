@@ -178,9 +178,9 @@ então essa remoção não exige coordenação de data.
 ponte de captura: quem chama é o navegador de um visitante das LPs de planos,
 em outro domínio, sem sessão, e uma página pública não guarda segredo.
 
-**O que ela aceita:** uma etapa de lista fechada, de uma das três LPs, com uma
-sessão em formato de UUID e UTMs de até 200 caracteres. O corpo tem teto de
-2 KB, a origem precisa ser `planos.qyra.com.br` ou um preview de
+**O que ela aceita:** uma etapa de lista fechada, de uma LP também de lista
+fechada, com uma sessão em formato de UUID e UTMs de até 200 caracteres. O
+corpo tem teto de 2 KB, a origem precisa ser `planos.qyra.com.br` ou um preview de
 `qyra-lp.pages.dev`, e vale o rate limit de sempre. A rota não devolve nada
 guardado.
 

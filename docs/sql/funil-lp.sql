@@ -20,7 +20,8 @@ create table if not exists public.funil_lp (
   -- A tela que a pessoa viu. Lista fechada em src/server/funil/lp.ts.
   etapa text not null,
 
-  -- Em qual das três LPs: avancado, essencial ou digital.
+  -- Em qual LP: avancado, essencial, digital, blackfriday, verao... A lista
+  -- fechada fica em src/server/funil/lp.ts; a coluna não tem restrição.
   lp text not null,
 
   -- O plano indicado, a partir da tela de plano. Ajuda a ler o fim do funil,

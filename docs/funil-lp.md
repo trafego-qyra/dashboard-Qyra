@@ -1,9 +1,9 @@
 # O funil das LPs de planos
 
 A tela de **Comportamento** mostra em qual pergunta do questionário das LPs de
-planos (`planos.qyra.com.br/adv`, `/essencial` e `/digital`) as pessoas desistem.
-O Analytics diz quantos chegaram e o Kommo quantos viraram negócio; este funil
-é o caminho entre os dois.
+planos (`planos.qyra.com.br/adv`, `/essencial`, `/digital`, `/blackfriday` e
+`/verao`) as pessoas desistem. O Analytics diz quantos chegaram e o Kommo
+quantos viraram negócio; este funil é o caminho entre os dois.
 
 ```
 LP (navegador)                     painel                      Supabase
@@ -25,6 +25,11 @@ Uma chamada por tela vista, por `navigator.sendBeacon`:
   aba fecha, não é cookie e não identifica ninguém.
 - **`etapa`** vem de uma lista fechada (`src/server/funil/lp.ts`). O que não está
   na lista é recusado com 422.
+- **`lp`** também vem de uma lista fechada, no mesmo arquivo: `avancado`,
+  `essencial`, `digital`, `blackfriday`, `verao` e `verao2`. É o `data-lp` da
+  página no repositório `qyra-lp` (nas LPs de um plano só, o nome do plano).
+- **`plano`** é o plano indicado, a partir da tela de plano: `avancado`,
+  `essencial` ou `digital`. Outro valor é guardado como vazio.
 - **Nada de nome, contato, CEP ou resposta.** Nem o resultado das perguntas de
   saúde: só o fato de a pessoa ter visto a tela.
 
@@ -59,6 +64,17 @@ seguinte.
 2. Publique a versão da LP que manda as etapas (repositório `qyra-lp`).
 3. Abra a tela de Comportamento. Sem tabela, ela diz que o banco não respondeu
    e aponta este SQL; sem visitas, diz que ainda não chegou nada.
+
+## LP nova
+
+Antes de publicar uma LP com `data-lp` novo, acrescente o nome em `LPS`
+(`src/server/funil/lp.ts`) e publique o painel. A LP manda por `sendBeacon` e
+não lê a resposta: fora da lista, cada etapa volta 422 e a LP inteira fica fora
+do funil sem nenhum aviso. Foi o que aconteceu com `blackfriday` e `verao` até a
+correção de dezembro de 2026; as etapas daquele período não foram guardadas.
+
+Para conferir, abra a LP com a aba Rede do navegador e veja a resposta de
+`POST /api/funil`: tem de ser 204.
 
 ## Prazo
 
