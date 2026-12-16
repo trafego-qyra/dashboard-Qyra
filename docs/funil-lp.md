@@ -73,8 +73,15 @@ não lê a resposta: fora da lista, cada etapa volta 422 e a LP inteira fica for
 do funil sem nenhum aviso. Foi o que aconteceu com `blackfriday` e `verao` até a
 correção de dezembro de 2026; as etapas daquele período não foram guardadas.
 
-Para conferir, abra a LP com a aba Rede do navegador e veja a resposta de
-`POST /api/funil`: tem de ser 204.
+Para conferir, abra a LP no ar (`planos.qyra.com.br`) com a aba Rede do
+navegador e veja a resposta de `POST /api/funil`: tem de ser 204.
+
+Antes de a LP ir ao ar, a conferência é numa prévia do Cloudflare
+(`*.qyra-lp.pages.dev`) aberta com `?tags=1` no endereço: sem ele, endereço de
+teste não manda etapa nenhuma (regra do `public/rastreio.js`, no `qyra-lp`). A
+prévia grava na tabela de verdade, então cada conferência deixa linhas de teste
+no funil. Na máquina local não dá para conferir: o painel só aceita os domínios
+das LPs e responde 403 a qualquer outra origem.
 
 ## Prazo
 
