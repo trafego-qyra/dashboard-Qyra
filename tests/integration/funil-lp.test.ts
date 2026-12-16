@@ -85,8 +85,21 @@ describe("lerEtapa", () => {
     }
   });
 
+  it("aceita as LPs que oferecem os três planos", () => {
+    // Recusadas, elas somem do funil sem ninguém ver: a LP manda por
+    // `sendBeacon` e não lê o 422.
+    for (const lp of ["blackfriday", "verao", "verao2"]) {
+      expect(lerEtapa(corpo({ lp, etapa: "visita" }))?.lp).toBe(lp);
+    }
+  });
+
   it("descarta plano desconhecido sem recusar a etapa", () => {
     expect(lerEtapa(corpo({ plano: "premium" }))?.plano).toBeNull();
+  });
+
+  it("não aceita o nome de uma LP no lugar do plano", () => {
+    expect(lerEtapa(corpo({ lp: "verao", plano: "verao" }))?.plano).toBeNull();
+    expect(lerEtapa(corpo({ lp: "verao", plano: "digital" }))?.plano).toBe("digital");
   });
 
   it("normaliza a sessão para minúsculas", () => {
@@ -260,6 +273,19 @@ describe("POST /api/funil", () => {
     expect(resposta.status).toBe(204);
     expect(resposta.headers.get("access-control-allow-origin")).toBe("https://planos.qyra.com.br");
     expect(chamadas.some((c) => c.metodo === "POST")).toBe(true);
+  });
+
+  it("grava a etapa da LP de Verão, que não leva nome de plano", async () => {
+    const chamadas = banco();
+
+    const resposta = await pedir(
+      "https://planos.qyra.com.br",
+      corpo({ lp: "verao", etapa: "visita", utm_campaign: "verao" }),
+    );
+
+    expect(resposta.status).toBe(204);
+    const escrita = chamadas.find((c) => c.metodo === "POST");
+    expect(JSON.parse(escrita?.corpo ?? "[]")[0]).toMatchObject({ lp: "verao", etapa: "visita" });
   });
 
   it("aceita os previews do Cloudflare Pages", async () => {

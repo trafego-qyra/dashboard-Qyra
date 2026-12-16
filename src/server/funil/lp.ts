@@ -69,7 +69,20 @@ const FORA_DA_FIGURA = [
 ] as const;
 
 const ETAPAS = new Set<string>([...FUNIL.map(([id]) => id), ...SAIDAS, ...FORA_DA_FIGURA]);
-const LPS = new Set(["avancado", "essencial", "digital"]);
+
+/** Os planos que o questionário indica. */
+const PLANOS = new Set(["avancado", "essencial", "digital"]);
+
+/**
+ * As LPs que mandam etapas: o `data-lp` de cada página do repositório
+ * `qyra-lp`, a mesma lista de `NOME_DA_LP` em `src/kommo.ts` de lá.
+ *
+ * As três primeiras são as LPs de um plano só e levam o nome do plano; as
+ * outras oferecem os três. LP nova entra aqui antes de ir ao ar: a que não está
+ * na lista é recusada com 422 e some do funil sem ninguém ver, porque o
+ * navegador manda por `sendBeacon` e não lê a resposta.
+ */
+const LPS = new Set([...PLANOS, "blackfriday", "verao", "verao2"]);
 
 const FORMATO_DA_SESSAO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAXIMO_DA_UTM = 200;
@@ -120,7 +133,7 @@ export function lerEtapa(bruto: unknown): EtapaDaLp | null {
     sessao: sessao.toLowerCase(),
     etapa,
     lp,
-    plano: plano && LPS.has(plano) ? plano : null,
+    plano: plano && PLANOS.has(plano) ? plano : null,
     clienteId: clienteId ? clienteId.toLowerCase() : null,
     utmSource: texto(corpo.utm_source, MAXIMO_DA_UTM),
     utmMedium: texto(corpo.utm_medium, MAXIMO_DA_UTM),
