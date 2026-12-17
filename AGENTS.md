@@ -125,6 +125,62 @@ parar no bundle do cliente. Um server component que busca dados vive em
 - **Não reconstrua o que existe.** Antes de criar componente, procure em
   `src/components/ui/`. A lista está em `docs/design-system.md`.
 
+### 4.1 Menor mudança completa (Ponytail)
+
+Padrão de escrita de código, adotado de
+[Ponytail](https://github.com/DietrichGebert/ponytail) (v5.4.0, licença MIT).
+Vale para pessoas e para agentes, em toda tarefa de código.
+
+**Antes de escrever.** Leia a tarefa e o código que ela toca. Liste todo lugar
+que a mudança precisa alcançar: quem chama, testes, fixtures, configuração,
+exports. Veja o que ela pode quebrar para quem usa: dado destruído ou exposto,
+chamada que para de funcionar. Isso é escopo. Função extra não é.
+
+**A menor mudança completa.** Fique com a primeira opção que resolve por inteiro:
+
+1. Precisa existir? Não faça função, opção nem flexibilidade que ninguém
+   pediu, e diga em uma linha o que ficou de fora. Pedido vago ("faz um X")
+   recebe a menor versão que cumpre o papel principal.
+2. Já existe neste repositório (helper, componente, serviço, padrão)? Use do
+   jeito que o código ao redor usa.
+3. A linguagem ou a plataforma já faz? Use, a menos que o projeto tenha o seu.
+   Componente da casa ganha de widget nativo.
+4. Uma dependência já instalada faz? Use. Nunca adicione dependência por
+   poucas linhas.
+5. Cabe em uma linha que se entende de relance? Uma linha.
+6. Senão: o mínimo de código que funciona.
+
+- Preguiça na solução, nunca na mudança: termine tudo o que a tarefa exige,
+  incluindo quem chama, os testes e as fixtures que a mudança quebra.
+- Nada de abstração, wrapper, conversão de tipo, opção, configuração,
+  boilerplate ou código "para depois" que ninguém pediu. Apagar ganha de
+  acrescentar. Mantenha a estrutura que o repositório já tem: camadas,
+  interfaces e convenções.
+- Ganha o menor diff que funciona, depois de saber tudo o que ele precisa
+  tocar. Uma linha que precisa ser decifrada não é curta.
+- Comente só o porquê que o código não mostra, em uma linha.
+- Correção de bug: antes de editar, procure todo lugar que chama a função e
+  corrija a causa uma vez, no código compartilhado.
+- Código movido ou unificado mantém o tratamento de erro e a validação.
+- Entre opções do mesmo tamanho, fique com a que acerta nos casos de borda.
+- Código enxuto sem conferência está incompleto: lógica nova que não é trivial
+  (um desvio, um laço, um parser, dinheiro, segurança) deixa um teste pequeno.
+- Atalho com limite conhecido leva um comentário neste formato:
+  `shortcut: <o limite>, <quando trocar>`.
+
+**Nunca corte:** validação na fronteira de confiança, tratamento de erro que
+evita perda de dado, segurança, acessibilidade e qualquer coisa que foi pedida.
+
+**Ao responder.** Termine com uma ou duas linhas: o que ficou de fora ou não
+foi conferido, e o risco que quem pediu precisa saber.
+
+**Revisão e auditoria.** `/ponytail-review` revisa uma mudança e
+`/ponytail-audit` audita o repositório inteiro (ambos em `.claude/skills/`).
+Os dois só listam achados, do mais grave ao menos grave; não mudam código.
+
+Em conflito com outra seção deste contrato, vale a outra seção: os portões da
+seção 3 e o fluxo da seção 2 não mudam.
+
 ---
 
 ## 5. Design
