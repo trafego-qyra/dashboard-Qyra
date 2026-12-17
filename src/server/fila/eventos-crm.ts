@@ -7,7 +7,8 @@ import {
   enviarPreparados,
   montarUsuario,
 } from "@/server/connectors/meta-capi";
-import { descreverFalha } from "@/server/lib/http";
+import { getEnv } from "@/server/env";
+import { descreverFalha, HttpError } from "@/server/lib/http";
 import { atualizar, contar, excluir, inserir, selecionar } from "@/server/lib/supabase";
 
 /**
@@ -148,6 +149,13 @@ export async function despachar(limite = POR_RODADA): Promise<ResultadoDoDespach
   try {
     const resultado = await enviarPreparados(preparados);
 
+    // Com o código de teste a Meta guarda o evento só na aba de teste. Marcar
+    // como enviado tiraria a venda real da fila sem ela ter chegado.
+    if (getEnv().META_CAPI_TEST_EVENT_CODE) {
+      await atualizar(TABELA, filtro, { ultima_resposta: "enviado só para a aba de teste" });
+      return { tentados: linhas.length, recebidos: resultado.recebidos, falhou: false };
+    }
+
     await atualizar(TABELA, filtro, {
       status: "enviado" satisfies StatusDaFila,
       enviado_em: new Date().toISOString(),
@@ -157,6 +165,16 @@ export async function despachar(limite = POR_RODADA): Promise<ResultadoDoDespach
     return { tentados: linhas.length, recebidos: resultado.recebidos, falhou: false };
   } catch (erro) {
     const detalhe = descreverFalha(erro);
+
+    // Só carga recusada gasta tentativa. Meta fora do ar, token vencido (400
+    // com código 190) ou credencial ausente não são culpa do evento: ele fica
+    // pendente e sai quando o envio voltar.
+    const cargaRecusada =
+      erro instanceof HttpError && erro.status === 400 && !/"code":\s*190\b/.test(erro.body ?? "");
+    if (!cargaRecusada) {
+      await atualizar(TABELA, filtro, { ultima_resposta: detalhe });
+      return { tentados: linhas.length, recebidos: 0, falhou: true, detalhe };
+    }
 
     // A contagem de tentativas sobe por linha, e quem estourou o teto sai da
     // fila como `falhou` — do contrário uma carga malformada seria reenviada

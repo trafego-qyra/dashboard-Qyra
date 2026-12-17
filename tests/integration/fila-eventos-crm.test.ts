@@ -35,7 +35,14 @@ interface Chamada {
 }
 
 /** Um servidor falso que atende o Supabase e a Meta pela mesma porta. */
-function servidor(opcoes: { pendentes?: unknown[]; metaRecusa?: boolean; total?: number } = {}) {
+function servidor(
+  opcoes: {
+    pendentes?: unknown[];
+    metaRecusa?: boolean;
+    tokenVencido?: boolean;
+    total?: number;
+  } = {},
+) {
   const chamadas: Chamada[] = [];
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -44,6 +51,12 @@ function servidor(opcoes: { pendentes?: unknown[]; metaRecusa?: boolean; total?:
     chamadas.push({ url, metodo, corpo: String(init?.body ?? "") });
 
     if (url.includes("graph.facebook.com")) {
+      if (opcoes.tokenVencido) {
+        return new Response(
+          JSON.stringify({ error: { message: "Session has expired", code: 190 } }),
+          { status: 400, statusText: "Bad Request" },
+        );
+      }
       if (opcoes.metaRecusa) {
         return new Response(JSON.stringify({ error: { message: "Bad signature" } }), {
           status: 400,
@@ -190,6 +203,37 @@ describe("despachar", () => {
     expect(corpo.tentativas).toBe(1);
     // Ainda pendente: uma recusa não condena o evento.
     expect(corpo.status).toBeUndefined();
+  });
+
+  it("token vencido não gasta tentativa: o evento não tem culpa", async () => {
+    // Na quinta mudança de etapa com o token vencido, as vendas mais antigas
+    // viravam `falhou` e nunca mais eram enviadas.
+    const chamadas = servidor({ pendentes: [{ ...pendente, tentativas: 4 }], tokenVencido: true });
+    const resultado = await despachar();
+
+    expect(resultado.falhou).toBe(true);
+    const corpo = JSON.parse(atualizacoes(chamadas)[0].corpo);
+    expect(corpo.tentativas).toBeUndefined();
+    expect(corpo.status).toBeUndefined();
+    expect(corpo.ultima_resposta).toContain("400");
+  });
+
+  it("credencial ausente também não gasta tentativa", async () => {
+    vi.stubEnv("META_CAPI_ACCESS_TOKEN", "");
+    const chamadas = servidor({ pendentes: [{ ...pendente, tentativas: 4 }] });
+    await despachar();
+
+    expect(JSON.parse(atualizacoes(chamadas)[0].corpo).status).toBeUndefined();
+  });
+
+  it("com o código de teste ligado, a venda real continua na fila", async () => {
+    // A Meta guarda o evento só na aba de teste. Marcado como enviado, ele
+    // nunca chegaria de verdade depois de tirar o código.
+    vi.stubEnv("META_CAPI_TEST_EVENT_CODE", "TEST12345");
+    const chamadas = servidor({ pendentes: [pendente] });
+    await despachar();
+
+    expect(JSON.parse(atualizacoes(chamadas)[0].corpo).status).toBeUndefined();
   });
 
   it("tira da fila o que esgotou as tentativas", async () => {

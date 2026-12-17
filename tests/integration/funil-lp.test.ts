@@ -235,6 +235,29 @@ describe("resumoDoFunil", () => {
     expect(resultado.estado).toBe("ok");
   });
 
+  it("lê o resumo em páginas, para o teto do banco não cortar a soma", async () => {
+    vi.stubEnv("SUPABASE_URL", "https://banco.supabase.co");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "chave");
+    const linha = { dia: "2026-10-20", lp: "digital", etapa: "visita", sessoes: 1 };
+    const chamadas: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        chamadas.push(decodeURIComponent(String(input)));
+        // Primeira página cheia, segunda com uma linha só.
+        const quantas = chamadas.length === 1 ? 1_000 : 1;
+        return new Response(JSON.stringify(Array(quantas).fill(linha)), { status: 200 });
+      }),
+    );
+
+    const resultado = await resumoDoFunil();
+
+    expect(chamadas).toHaveLength(2);
+    expect(chamadas[0]).toContain("order=dia,lp,etapa");
+    expect(chamadas[1]).toContain("offset=1000");
+    expect(resultado.estado === "ok" && resultado.funil.bloco.stages[0].value).toBe(1_001);
+  });
+
   it("diz quando o banco não respondeu", async () => {
     vi.stubEnv("SUPABASE_URL", "https://banco.supabase.co");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "chave");

@@ -9,6 +9,11 @@ describe("rangeFromPreset", () => {
     expect(rangeFromPreset("7d", TODAY)).toEqual({ from: "2026-03-03", to: "2026-03-09" });
   });
 
+  it("conta o dia pelo relógio de Brasília, não pelo UTC", () => {
+    // 01h UTC do dia 10 ainda é dia 9, 22h, em Brasília: "ontem" é o dia 8.
+    expect(rangeFromPreset("7d", new Date("2026-03-10T01:00:00Z")).to).toBe("2026-03-08");
+  });
+
   it("respeita o tamanho de cada preset", () => {
     expect(daysBetween(rangeFromPreset("28d", TODAY))).toBe(28);
     expect(daysBetween(rangeFromPreset("90d", TODAY))).toBe(90);
@@ -43,6 +48,8 @@ describe("parseRange", () => {
     for (const params of [
       { from: "ontem", to: "hoje" },
       { from: "2026-01-31", to: "2026-01-01" },
+      // Data que não existe: o motor a transforma em 3 de março.
+      { from: "2026-02-31", to: "2026-03-05" },
       { preset: "999d" },
       {},
     ]) {

@@ -1610,6 +1610,33 @@ describe("vendas pelo Kommo", () => {
     expect(report.notices.some((n) => /nem no cadastro/i.test(n.text))).toBe(false);
   });
 
+  it("venda das 22h de Brasília fica no dia em que aconteceu", async () => {
+    // 01h UTC do dia 1º de março ainda é 28 de fevereiro na clínica. Em UTC a
+    // venda saía do período e, quando entrava, caía no dia seguinte.
+    const { report } = await relatorio([
+      {
+        id: 1,
+        price: 1000,
+        status_id: GANHO,
+        created_at: emSegundos("2026-02-10T12:00:00Z"),
+        closed_at: emSegundos("2026-03-01T01:00:00Z"),
+      },
+    ]);
+
+    expect(kpi(report, "vendas")).toBe(1);
+    expect(report.series.find((p) => p.date === "2026-02-28")?.vendas).toBe(1);
+  });
+
+  it("falha do Kommo sobe como erro, sem número de demonstração no lugar", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 401, statusText: "Unauthorized" })),
+    );
+    const { fetchVendasReport } = await import("@/server/connectors/kommo");
+
+    await expect(fetchVendasReport(RANGE)).rejects.toThrow("401");
+  });
+
   it("sem credencial, cai em demonstração em vez de quebrar", async () => {
     vi.stubEnv("KOMMO_ACCESS_TOKEN", "");
     vi.resetModules();
