@@ -16,6 +16,11 @@ function toIso(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** O dia do calendário de Brasília, que é o fuso das contas de anúncio e do CRM. */
+export function diaEmBrasilia(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(date);
+}
+
 function addDays(iso: string, days: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -33,7 +38,7 @@ export function daysBetween(range: DateRange): number {
  * as plataformas e distorceria a comparação.
  */
 export function rangeFromPreset(preset: PresetKey, today = new Date()): DateRange {
-  const end = addDays(toIso(today), -1);
+  const end = addDays(diaEmBrasilia(today), -1);
   return { from: addDays(end, -(PRESETS[preset].days - 1)), to: end };
 }
 
@@ -44,7 +49,10 @@ export function previousRange(range: DateRange): DateRange {
 }
 
 export function isValidIsoDate(value: string): boolean {
-  return ISO_DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+  if (!ISO_DATE.test(value)) return false;
+  const data = new Date(`${value}T00:00:00Z`);
+  // Ida e volta: `2026-02-31` vira 3 de março no motor, e não é a data pedida.
+  return !Number.isNaN(data.getTime()) && toIso(data) === value;
 }
 
 /**

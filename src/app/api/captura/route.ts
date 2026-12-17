@@ -76,7 +76,7 @@ export async function POST(request: Request) {
   const headers = cabecalhosDaOrigem(request, base);
 
   const origem = request.headers.get("origin");
-  if (origem && !ORIGENS.has(origem)) {
+  if (!origem || !ORIGENS.has(origem)) {
     return apiError("origem_recusada", "Origem não autorizada.", 403, headers);
   }
 

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 
 import { getCredentials, getEnv } from "@/server/env";
 import { despachar, enfileirar } from "@/server/fila/eventos-crm";
-import { eventosDaMudanca, lerMudancas } from "@/server/kommo/webhook";
+import { eventosDaMudanca, lerMudancas, nomeDoEvento } from "@/server/kommo/webhook";
 import { apiError, guard } from "@/server/lib/api";
 
 export const dynamic = "force-dynamic";
@@ -89,10 +89,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ seg
 
   const mudancas = lerMudancas(await request.text());
   const eventos = await eventosDaMudanca(mudancas);
+  // A varredura só reenvia o que já está na fila: negócio que o Kommo não
+  // devolveu agora só volta se o próprio Kommo reenviar o webhook.
+  const faltou = eventos.length < mudancas.filter((m) => nomeDoEvento(m) !== null).length;
 
   // Mudança de etapa que não é qualificação nem venda é a maioria delas.
   // Responder 200 é o certo: o Kommo fez a parte dele.
-  if (eventos.length === 0) {
+  if (eventos.length === 0 && !faltou) {
     return NextResponse.json(
       { recebidas: mudancas.length, enfileirados: 0, motivo: "nenhuma etapa de interesse" },
       { headers },
@@ -105,6 +108,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ seg
     // Tenta mandar na hora. Falhar aqui não é problema: a linha fica pendente
     // e a varredura diária pega. O que não pode é o evento nunca ser gravado.
     const envio = await despachar().catch(() => null);
+
+    if (faltou) {
+      return apiError("negocio_nao_lido", "O Kommo não devolveu um dos negócios.", 500, headers);
+    }
 
     return NextResponse.json(
       { recebidas: mudancas.length, ...gravacao, enviados: envio?.recebidos ?? 0 },

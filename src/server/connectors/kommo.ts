@@ -1,7 +1,7 @@
 import "server-only";
 
 import { avisoOperacao } from "@/lib/avisos";
-import { eachDay } from "@/lib/date-range";
+import { diaEmBrasilia, eachDay } from "@/lib/date-range";
 import { conversaoPorEtapa } from "@/lib/funil";
 import type {
   ChannelReport,
@@ -18,7 +18,7 @@ import type {
 import { mockStatusDeVendas, mockVendas } from "@/mocks/reports";
 import { getCredentials, getEnv, isForceMock } from "@/server/env";
 import { montarPlacar } from "@/server/fila/placar";
-import { descreverFalha, httpJson } from "@/server/lib/http";
+import { httpJson } from "@/server/lib/http";
 
 /**
  * Vendas, pelo Kommo.
@@ -264,7 +264,7 @@ export function autorizacao(): Record<string, string> {
 /** Unix em segundos → `YYYY-MM-DD`. */
 function paraDia(unix: number | undefined): string | null {
   if (!unix) return null;
-  return new Date(unix * 1000).toISOString().slice(0, 10);
+  return diaEmBrasilia(new Date(unix * 1000));
 }
 
 /**
@@ -295,12 +295,13 @@ export function campo(registro: ComCamposPersonalizados, nomes: string[]): strin
  * O Kommo responde **204 sem corpo** quando não há nada na página — que o
  * `httpJson` entrega como objeto vazio, e o laço encerra sozinho.
  */
+// shortcut: offset fixo de Brasília (-03:00), trocar se o horário de verão voltar.
 function inicioDoDia(dia: string): number {
-  return Date.parse(`${dia}T00:00:00Z`) / 1000;
+  return Date.parse(`${dia}T00:00:00-03:00`) / 1000;
 }
 
 function fimDoDia(dia: string): number {
-  return Date.parse(`${dia}T23:59:59Z`) / 1000;
+  return Date.parse(`${dia}T23:59:59-03:00`) / 1000;
 }
 
 /**
@@ -1076,330 +1077,324 @@ export async function fetchVendasReport(range: DateRange): Promise<ChannelReport
     return report;
   }
 
-  try {
-    // Dois conjuntos, duas perguntas. `criados` responde "quantos negócios
-    // entraram e onde estão agora"; `fechados` responde "quanto vendemos".
-    // Antes o indicador contava criado-e-ganho e o gráfico creditava no dia do
-    // fechamento — bases diferentes na mesma tela, e os dois números não
-    // batiam.
-    const [criados, fechados, etapas, deEntrada, canais] = await Promise.all([
-      buscarLeads(range, "created_at"),
-      buscarLeads(range, "closed_at"),
-      buscarEtapas(),
-      contarLeadsDeEntrada(range),
-      buscarCanais(),
-    ]);
+  // Falha do Kommo sobe como erro, igual aos outros canais: número de
+  // demonstração no lugar do real já foi lido como receita.
+  // Dois conjuntos, duas perguntas. `criados` responde "quantos negócios
+  // entraram e onde estão agora"; `fechados` responde "quanto vendemos".
+  // Antes o indicador contava criado-e-ganho e o gráfico creditava no dia do
+  // fechamento — bases diferentes na mesma tela, e os dois números não
+  // batiam.
+  const [criados, fechados, etapas, deEntrada, canais] = await Promise.all([
+    buscarLeads(range, "created_at"),
+    buscarLeads(range, "closed_at"),
+    buscarEtapas(),
+    contarLeadsDeEntrada(range),
+    buscarCanais(),
+  ]);
 
-    // Depois dos negócios, e não junto deles: os ids dos contatos só existem
-    // depois que a primeira consulta volta.
-    const cidades = await buscarCidades(criados);
+  // Depois dos negócios, e não junto deles: os ids dos contatos só existem
+  // depois que a primeira consulta volta.
+  const cidades = await buscarCidades(criados);
 
-    const leads = criados;
-    const ganhos = fechados.filter((l) => l.status_id === GANHO);
-    const receita = ganhos.reduce((acc, l) => acc + (l.price ?? 0), 0);
-    const emAberto = criados.filter((l) => l.status_id !== GANHO && l.status_id !== PERDIDO);
-    // Perdas contam por fechamento, como as vendas: é a mesma pergunta com o
-    // sinal trocado — "o que se decidiu neste período".
-    const perdidos = fechados.filter((l) => l.status_id === PERDIDO);
-    const recuperaveis = perdidos.filter((l) => {
-      const motivo = motivoDaPerda(l);
-      return motivo !== null && ehRecuperavel(motivo);
-    });
-    // A safra do funil: criados no período mais as vendas fechadas nele. A
-    // venda de ciclo longo entra no CRM num mês e fecha em outro — contar só os
-    // criados fazia a figura e a taxa saírem zero num mês em que houve venda.
-    // Toda venda somada aqui passou pelas etapas de cima, então a figura
-    // continua estreitando para baixo e a taxa continua sem passar de 100%.
-    const safra = unirNegocios(criados, ganhos);
+  const leads = criados;
+  const ganhos = fechados.filter((l) => l.status_id === GANHO);
+  const receita = ganhos.reduce((acc, l) => acc + (l.price ?? 0), 0);
+  const emAberto = criados.filter((l) => l.status_id !== GANHO && l.status_id !== PERDIDO);
+  // Perdas contam por fechamento, como as vendas: é a mesma pergunta com o
+  // sinal trocado — "o que se decidiu neste período".
+  const perdidos = fechados.filter((l) => l.status_id === PERDIDO);
+  const recuperaveis = perdidos.filter((l) => {
+    const motivo = motivoDaPerda(l);
+    return motivo !== null && ehRecuperavel(motivo);
+  });
+  // A safra do funil: criados no período mais as vendas fechadas nele. A
+  // venda de ciclo longo entra no CRM num mês e fecha em outro — contar só os
+  // criados fazia a figura e a taxa saírem zero num mês em que houve venda.
+  // Toda venda somada aqui passou pelas etapas de cima, então a figura
+  // continua estreitando para baixo e a taxa continua sem passar de 100%.
+  const safra = unirNegocios(criados, ganhos);
 
-    // Só quando o período fecha em zero: é a única hora em que a tela precisa
-    // explicar o número, e a consulta da base inteira não se paga nas outras.
-    const ultima = ganhos.length === 0 ? ultimaVendaDaBase(await buscarTodosOsLeads()) : null;
-    const notaDoZero = ultima ? explicacaoDoZero(ultima) : undefined;
+  // Só quando o período fecha em zero: é a única hora em que a tela precisa
+  // explicar o número, e a consulta da base inteira não se paga nas outras.
+  const ultima = ganhos.length === 0 ? ultimaVendaDaBase(await buscarTodosOsLeads()) : null;
+  const notaDoZero = ultima ? explicacaoDoZero(ultima) : undefined;
 
-    // Ciclo médio só considera quem fechou e tem as duas pontas: sem
-    // `closed_at`, incluir o negócio arrastaria a média para baixo.
-    const ciclos = ganhos
-      .filter((l) => l.closed_at && l.created_at)
-      .map((l) => ((l.closed_at as number) - (l.created_at as number)) / 86_400);
-    const cicloMedio = ciclos.length === 0 ? 0 : ciclos.reduce((a, b) => a + b, 0) / ciclos.length;
+  // Ciclo médio só considera quem fechou e tem as duas pontas: sem
+  // `closed_at`, incluir o negócio arrastaria a média para baixo.
+  const ciclos = ganhos
+    .filter((l) => l.closed_at && l.created_at)
+    .map((l) => ((l.closed_at as number) - (l.created_at as number)) / 86_400);
+  const cicloMedio = ciclos.length === 0 ? 0 : ciclos.reduce((a, b) => a + b, 0) / ciclos.length;
 
-    const porDia = new Map<string, { vendas: number; receita: number; leads: number }>();
-    for (const lead of criados) {
-      const dia = paraDia(lead.created_at);
-      if (!dia) continue;
-      const atual = porDia.get(dia) ?? { vendas: 0, receita: 0, leads: 0 };
-      atual.leads += 1;
-      porDia.set(dia, atual);
-    }
-    // A venda conta no dia em que fechou — mesma base do indicador acima, para
-    // a soma das barras bater com o total.
-    for (const lead of ganhos) {
-      const dia = paraDia(lead.closed_at);
-      if (!dia) continue;
-      const atual = porDia.get(dia) ?? { vendas: 0, receita: 0, leads: 0 };
-      atual.vendas += 1;
-      atual.receita += lead.price ?? 0;
-      porDia.set(dia, atual);
-    }
-
-    const series: SeriesPoint[] = eachDay(range).map((date) => {
-      const dia = porDia.get(date) ?? { vendas: 0, receita: 0, leads: 0 };
-      return {
-        date,
-        vendas: dia.vendas,
-        receita: Math.round(dia.receita * 100) / 100,
-        leads: dia.leads,
-      };
-    });
-
-    // O funil sai do literal de retorno porque a tabela de conversão é
-    // derivada dele: as duas leituras vêm da mesma contagem, e não de duas
-    // contas paralelas que podem discordar.
-    const funil = montarFunilVisual(safra, ganhos, etapas, notaDoZero);
-    const conversao = funil ? conversaoPorEtapa(funil) : undefined;
-
-    // As etapas que o plano comercial cobra, contadas pela etapa atual — a
-    // mesma safra da tabela "Negócios por etapa" e da figura. Um negócio conta
-    // onde está hoje, não por onde passou: o Kommo não guarda a trilha.
-    const papeis = classificarEtapas(etapas);
-    const presentes = new Set(papeis.values());
-    const porPapel = contarPorPapel(safra, papeis);
-
-    // Sem UTM **e** sem canal: é o caso em que a tabela de origem não responde
-    // nada. Com canal, ela responde em parte, e o aviso seria alarme falso.
-    const semUtm = leads.every(
-      (l) =>
-        campo(l, CAMPOS_DE_ORIGEM) === null &&
-        (l.source_id === undefined || !canais.has(l.source_id)),
-    );
-
-    // Negócio ganho sem valor preenchido é o caso mais traiçoeiro deste
-    // conector: receita e ticket saem R$ 0,00 sem estar errados, e quem olha
-    // lê "não vendemos nada" quando o certo é "ninguém preencheu o valor".
-    const semValor = ganhos.length > 0 && receita === 0;
-
-    const avisos: Notice[] = [];
-    // Ganho sem data de fechamento não entra em período nenhum e não dá erro:
-    // some da tela e reaparece só na contagem da base, que é o sintoma de
-    // "a venda não está no painel".
-    if (ultima && ultima.semData > 0) {
-      avisos.push(
-        avisoOperacao(
-          `${ultima.semData} negócio(s) estão em venda ganha no Kommo sem data de fechamento. Sem ela a venda não entra em nenhum período desta tela — aparece apenas na contagem da base, na aba Status de vendas.`,
-        ),
-      );
-    }
-    if (semValor) {
-      avisos.push(
-        avisoOperacao(
-          `${ganhos.length} negócio(s) ganho(s) no período estão sem valor preenchido no Kommo. Receita e ticket médio ficam em zero até o campo de valor ser preenchido ao fechar a venda.`,
-        ),
-      );
-    }
-    // Perda sem motivo é perda que não vira aprendizado: o negócio some do
-    // funil e ninguém sabe se dava para recuperar.
-    const semMotivo = perdidos.filter((l) => motivoDaPerda(l) === null).length;
-    if (semMotivo > 0) {
-      avisos.push(
-        avisoOperacao(
-          `${semMotivo} de ${perdidos.length} negócio(s) perdido(s) no período estão sem motivo registrado no Kommo. Sem o motivo não dá para separar a perda que volta da que fica arquivada.`,
-        ),
-      );
-    }
-    // Basta uma das duas fontes para a tabela valer a tela: o cadastro do
-    // contato ou a tag do negócio.
-    const algumaTagDeCidade = criados.some((l) => cidadeDaTag(l) !== null);
-    const temLocalizacoes = cidades !== null && (cidades.size > 0 || algumaTagDeCidade);
-
-    // Coluna vazia sem explicação lê como defeito do painel. O aviso diz que a
-    // falta é de marcação no CRM, não de leitura.
-    if (temLocalizacoes && criados.length > 0 && criados.every((l) => estadoDoLead(l) === null)) {
-      avisos.push(
-        avisoOperacao(
-          "Nenhum negócio do Kommo traz tag de estado (SP, RJ, e assim por diante). A coluna Estado fica vazia até a equipe marcar a UF no negócio.",
-        ),
-      );
-    }
-    if (cidades === null) {
-      avisos.push(
-        avisoOperacao(
-          "Não foi possível ler os contatos do Kommo nesta leitura, então a tabela de leads por cidade ficou de fora. O resto do relatório não depende dela.",
-        ),
-      );
-    } else if (cidades.size === 0 && !algumaTagDeCidade && criados.length > 0) {
-      avisos.push(
-        avisoOperacao(
-          "Nenhum negócio do Kommo traz cidade, nem no cadastro do contato nem em tag `cidade:`. Sem isso não dá para ranquear os leads por localização — é preciso o formulário gravar a cidade no contato, ou a equipe marcar `cidade: <nome>` no negócio.",
-        ),
-      );
-    }
-    // Papel que nenhuma etapa preenche fica de fora dos indicadores, e o aviso
-    // diz como religar. KPI zerado seria pior: leria como "ninguém agendou".
-    const ROTULO: Record<PapelEtapa, string> = {
-      qualificado: "qualificação",
-      agendamento: "agendamento",
-      proposta: "proposta",
-    };
-    const semPapel = (["qualificado", "agendamento", "proposta"] as PapelEtapa[]).filter(
-      (papel) => !presentes.has(papel),
-    );
-    if (semPapel.length > 0 && etapas.length > 0) {
-      avisos.push(
-        avisoOperacao(
-          `Nenhuma etapa do funil foi reconhecida como ${semPapel.map((p) => ROTULO[p]).join(", ")}. O indicador correspondente fica de fora até a etapa ser renomeada no Kommo ou o id dela ser apontado em KOMMO_ETAPA_QUALIFICADO, KOMMO_ETAPA_AGENDAMENTO ou KOMMO_ETAPA_PROPOSTA.`,
-        ),
-      );
-    }
-
-    if (semUtm && leads.length > 0) {
-      avisos.push(
-        avisoOperacao(
-          "Nenhum negócio do Kommo traz UTM nem canal de entrada registrado. Sem um dos dois não dá para ligar venda a campanha — é preciso o formulário ou a automação gravar utm_source e utm_campaign no negócio.",
-        ),
-      );
-    }
-
-    // Quanto do que este relatório mostra chegou até a Meta. Enfeite: `null`
-    // sem banco, com a fila vazia, ou se o banco não responder -- em nenhum
-    // desses casos a receita da tela pode cair junto.
-    const placar = await montarPlacar();
-
-    return {
-      channel: "vendas",
-      label: "Vendas",
-      source: "live",
-      range,
-      fetchedAt: new Date().toISOString(),
-      kpis: [
-        {
-          key: "vendas",
-          label: "Vendas ganhas",
-          value: ganhos.length,
-          format: "integer",
-          hint: notaDoZero,
-        },
-        {
-          key: "receita",
-          label: "Receita",
-          value: Math.round(receita * 100) / 100,
-          format: "currency",
-          hint: semValor
-            ? "Zero porque os negócios ganhos estão sem valor preenchido no Kommo, não porque não houve venda."
-            : undefined,
-        },
-        {
-          key: "ticket",
-          label: "Ticket médio",
-          value: ganhos.length === 0 ? 0 : receita / ganhos.length,
-          format: "currency",
-          semComparacao: ganhos.length === 0,
-        },
-        {
-          key: "conversao",
-          label: "Lead vira venda",
-          value: safra.length === 0 ? 0 : ganhos.length / safra.length,
-          format: "percent",
-          semComparacao: safra.length === 0,
-          hint: "Quantos negócios do funil do período viraram venda. Mesma safra da figura — criados no período mais as vendas fechadas nele —, então bate com a última faixa dela.",
-        },
-        {
-          key: "ciclo",
-          label: "Ciclo de fechamento",
-          value: cicloMedio,
-          format: "decimal",
-          lowerIsBetter: true,
-          // Sem fechamento no período não há ciclo. Comparar pintaria de verde
-          // um "-100%" que significa "nada fechou".
-          semComparacao: ciclos.length === 0,
-          hint: "Dias entre a criação do negócio e a etapa de venda ganha, que é quando o pagamento entra. Média dos que fecharam no período.",
-        },
-        { key: "emAberto", label: "Em aberto", value: emAberto.length, format: "integer" },
-        // Só entram os papéis que o funil tem. Um KPI zerado porque a etapa
-        // não foi reconhecida se leria como "ninguém agendou neste mês".
-        ...(presentes.has("qualificado")
-          ? [
-              {
-                key: "qualificados",
-                label: "Qualificados",
-                value: porPapel.qualificado,
-                format: "integer" as const,
-                semComparacao: true,
-                hint: "Negócios criados no período que estão hoje numa etapa de qualificação. Conta onde o negócio está agora, não por onde passou — o Kommo guarda só a etapa atual.",
-              },
-            ]
-          : []),
-        ...(presentes.has("agendamento")
-          ? [
-              {
-                key: "agendamentos",
-                label: "Agendamentos",
-                value: porPapel.agendamento,
-                format: "integer" as const,
-                semComparacao: true,
-                hint: "Negócios criados no período que estão hoje numa etapa de agendamento.",
-              },
-            ]
-          : []),
-        ...(presentes.has("proposta")
-          ? [
-              {
-                key: "propostas",
-                label: "Propostas",
-                value: porPapel.proposta,
-                format: "integer" as const,
-                semComparacao: true,
-                hint: "Negócios criados no período que estão hoje numa etapa de proposta ou orçamento.",
-              },
-            ]
-          : []),
-        ...(placar ? [placar.kpi] : []),
-        {
-          key: "recuperaveis",
-          label: "Perdas recuperáveis",
-          value: recuperaveis.length,
-          format: "integer",
-          semComparacao: true,
-          // Sem comparação de propósito: este número não tem lado bom. Subir
-          // pode ser "perdemos mais" ou "perdemos mais gente que volta", e a
-          // seta pintaria de verde ou de vermelho uma das duas sem saber qual.
-          // É uma fila de trabalho do mês, não um placar.
-          hint: "Negócios perdidos por preço, tempo ou área de cobertura — os motivos que voltam quando o orçamento, a agenda ou a cobertura mudam. Estão detalhados na tabela de motivos.",
-        },
-      ],
-      series,
-      seriesDefs: [
-        { key: "receita", label: "Receita", format: "currency", slot: 5 },
-        { key: "vendas", label: "Vendas", format: "integer", slot: 2 },
-      ],
-      funnel: funil,
-      tables: [
-        // Mesma safra da figura: a tabela ao lado dizer "GANHO 0" enquanto a
-        // figura diz o número da venda é o que faz a tela parecer errada.
-        montarFunil(safra, etapas, deEntrada),
-        // A figura acima em texto. São perguntas diferentes: a tabela de cima
-        // conta quem está parado em cada etapa, esta conta quem passou de uma
-        // para a outra — e é a segunda que responde onde o funil aperta.
-        ...(conversao ? [conversao] : []),
-        montarPerdas(perdidos),
-        montarOrigens(criados, ganhos, canais),
-        // Fora da lista quando não há cidade nenhuma: uma tabela de uma linha
-        // dizendo "Sem cidade registrada" ocupa a tela sem informar nada, e o
-        // aviso de operação já diz o que configurar.
-        ...(temLocalizacoes ? [montarLocalizacoes(criados, cidades)] : []),
-        // Por último: quem abre a tela de Vendas quer ver venda primeiro. O
-        // estado do encanamento interessa depois, a quem opera.
-        ...(placar ? [placar.tabela] : []),
-      ],
-      notices: avisos,
-    };
-  } catch (erro) {
-    const report = mockVendas(range, new Date().toISOString());
-    report.notices = [
-      avisoOperacao(`O Kommo não respondeu. Detalhe técnico: ${descreverFalha(erro)}`),
-    ];
-    return report;
+  const porDia = new Map<string, { vendas: number; receita: number; leads: number }>();
+  for (const lead of criados) {
+    const dia = paraDia(lead.created_at);
+    if (!dia) continue;
+    const atual = porDia.get(dia) ?? { vendas: 0, receita: 0, leads: 0 };
+    atual.leads += 1;
+    porDia.set(dia, atual);
   }
+  // A venda conta no dia em que fechou — mesma base do indicador acima, para
+  // a soma das barras bater com o total.
+  for (const lead of ganhos) {
+    const dia = paraDia(lead.closed_at);
+    if (!dia) continue;
+    const atual = porDia.get(dia) ?? { vendas: 0, receita: 0, leads: 0 };
+    atual.vendas += 1;
+    atual.receita += lead.price ?? 0;
+    porDia.set(dia, atual);
+  }
+
+  const series: SeriesPoint[] = eachDay(range).map((date) => {
+    const dia = porDia.get(date) ?? { vendas: 0, receita: 0, leads: 0 };
+    return {
+      date,
+      vendas: dia.vendas,
+      receita: Math.round(dia.receita * 100) / 100,
+      leads: dia.leads,
+    };
+  });
+
+  // O funil sai do literal de retorno porque a tabela de conversão é
+  // derivada dele: as duas leituras vêm da mesma contagem, e não de duas
+  // contas paralelas que podem discordar.
+  const funil = montarFunilVisual(safra, ganhos, etapas, notaDoZero);
+  const conversao = funil ? conversaoPorEtapa(funil) : undefined;
+
+  // As etapas que o plano comercial cobra, contadas pela etapa atual — a
+  // mesma safra da tabela "Negócios por etapa" e da figura. Um negócio conta
+  // onde está hoje, não por onde passou: o Kommo não guarda a trilha.
+  const papeis = classificarEtapas(etapas);
+  const presentes = new Set(papeis.values());
+  const porPapel = contarPorPapel(safra, papeis);
+
+  // Sem UTM **e** sem canal: é o caso em que a tabela de origem não responde
+  // nada. Com canal, ela responde em parte, e o aviso seria alarme falso.
+  const semUtm = leads.every(
+    (l) =>
+      campo(l, CAMPOS_DE_ORIGEM) === null &&
+      (l.source_id === undefined || !canais.has(l.source_id)),
+  );
+
+  // Negócio ganho sem valor preenchido é o caso mais traiçoeiro deste
+  // conector: receita e ticket saem R$ 0,00 sem estar errados, e quem olha
+  // lê "não vendemos nada" quando o certo é "ninguém preencheu o valor".
+  const semValor = ganhos.length > 0 && receita === 0;
+
+  const avisos: Notice[] = [];
+  // Ganho sem data de fechamento não entra em período nenhum e não dá erro:
+  // some da tela e reaparece só na contagem da base, que é o sintoma de
+  // "a venda não está no painel".
+  if (ultima && ultima.semData > 0) {
+    avisos.push(
+      avisoOperacao(
+        `${ultima.semData} negócio(s) estão em venda ganha no Kommo sem data de fechamento. Sem ela a venda não entra em nenhum período desta tela — aparece apenas na contagem da base, na aba Status de vendas.`,
+      ),
+    );
+  }
+  if (semValor) {
+    avisos.push(
+      avisoOperacao(
+        `${ganhos.length} negócio(s) ganho(s) no período estão sem valor preenchido no Kommo. Receita e ticket médio ficam em zero até o campo de valor ser preenchido ao fechar a venda.`,
+      ),
+    );
+  }
+  // Perda sem motivo é perda que não vira aprendizado: o negócio some do
+  // funil e ninguém sabe se dava para recuperar.
+  const semMotivo = perdidos.filter((l) => motivoDaPerda(l) === null).length;
+  if (semMotivo > 0) {
+    avisos.push(
+      avisoOperacao(
+        `${semMotivo} de ${perdidos.length} negócio(s) perdido(s) no período estão sem motivo registrado no Kommo. Sem o motivo não dá para separar a perda que volta da que fica arquivada.`,
+      ),
+    );
+  }
+  // Basta uma das duas fontes para a tabela valer a tela: o cadastro do
+  // contato ou a tag do negócio.
+  const algumaTagDeCidade = criados.some((l) => cidadeDaTag(l) !== null);
+  const temLocalizacoes = cidades !== null && (cidades.size > 0 || algumaTagDeCidade);
+
+  // Coluna vazia sem explicação lê como defeito do painel. O aviso diz que a
+  // falta é de marcação no CRM, não de leitura.
+  if (temLocalizacoes && criados.length > 0 && criados.every((l) => estadoDoLead(l) === null)) {
+    avisos.push(
+      avisoOperacao(
+        "Nenhum negócio do Kommo traz tag de estado (SP, RJ, e assim por diante). A coluna Estado fica vazia até a equipe marcar a UF no negócio.",
+      ),
+    );
+  }
+  if (cidades === null) {
+    avisos.push(
+      avisoOperacao(
+        "Não foi possível ler os contatos do Kommo nesta leitura, então a tabela de leads por cidade ficou de fora. O resto do relatório não depende dela.",
+      ),
+    );
+  } else if (cidades.size === 0 && !algumaTagDeCidade && criados.length > 0) {
+    avisos.push(
+      avisoOperacao(
+        "Nenhum negócio do Kommo traz cidade, nem no cadastro do contato nem em tag `cidade:`. Sem isso não dá para ranquear os leads por localização — é preciso o formulário gravar a cidade no contato, ou a equipe marcar `cidade: <nome>` no negócio.",
+      ),
+    );
+  }
+  // Papel que nenhuma etapa preenche fica de fora dos indicadores, e o aviso
+  // diz como religar. KPI zerado seria pior: leria como "ninguém agendou".
+  const ROTULO: Record<PapelEtapa, string> = {
+    qualificado: "qualificação",
+    agendamento: "agendamento",
+    proposta: "proposta",
+  };
+  const semPapel = (["qualificado", "agendamento", "proposta"] as PapelEtapa[]).filter(
+    (papel) => !presentes.has(papel),
+  );
+  if (semPapel.length > 0 && etapas.length > 0) {
+    avisos.push(
+      avisoOperacao(
+        `Nenhuma etapa do funil foi reconhecida como ${semPapel.map((p) => ROTULO[p]).join(", ")}. O indicador correspondente fica de fora até a etapa ser renomeada no Kommo ou o id dela ser apontado em KOMMO_ETAPA_QUALIFICADO, KOMMO_ETAPA_AGENDAMENTO ou KOMMO_ETAPA_PROPOSTA.`,
+      ),
+    );
+  }
+
+  if (semUtm && leads.length > 0) {
+    avisos.push(
+      avisoOperacao(
+        "Nenhum negócio do Kommo traz UTM nem canal de entrada registrado. Sem um dos dois não dá para ligar venda a campanha — é preciso o formulário ou a automação gravar utm_source e utm_campaign no negócio.",
+      ),
+    );
+  }
+
+  // Quanto do que este relatório mostra chegou até a Meta. Enfeite: `null`
+  // sem banco, com a fila vazia, ou se o banco não responder -- em nenhum
+  // desses casos a receita da tela pode cair junto.
+  const placar = await montarPlacar();
+
+  return {
+    channel: "vendas",
+    label: "Vendas",
+    source: "live",
+    range,
+    fetchedAt: new Date().toISOString(),
+    kpis: [
+      {
+        key: "vendas",
+        label: "Vendas ganhas",
+        value: ganhos.length,
+        format: "integer",
+        hint: notaDoZero,
+      },
+      {
+        key: "receita",
+        label: "Receita",
+        value: Math.round(receita * 100) / 100,
+        format: "currency",
+        hint: semValor
+          ? "Zero porque os negócios ganhos estão sem valor preenchido no Kommo, não porque não houve venda."
+          : undefined,
+      },
+      {
+        key: "ticket",
+        label: "Ticket médio",
+        value: ganhos.length === 0 ? 0 : receita / ganhos.length,
+        format: "currency",
+        semComparacao: ganhos.length === 0,
+      },
+      {
+        key: "conversao",
+        label: "Lead vira venda",
+        value: safra.length === 0 ? 0 : ganhos.length / safra.length,
+        format: "percent",
+        semComparacao: safra.length === 0,
+        hint: "Quantos negócios do funil do período viraram venda. Mesma safra da figura — criados no período mais as vendas fechadas nele —, então bate com a última faixa dela.",
+      },
+      {
+        key: "ciclo",
+        label: "Ciclo de fechamento",
+        value: cicloMedio,
+        format: "decimal",
+        lowerIsBetter: true,
+        // Sem fechamento no período não há ciclo. Comparar pintaria de verde
+        // um "-100%" que significa "nada fechou".
+        semComparacao: ciclos.length === 0,
+        hint: "Dias entre a criação do negócio e a etapa de venda ganha, que é quando o pagamento entra. Média dos que fecharam no período.",
+      },
+      { key: "emAberto", label: "Em aberto", value: emAberto.length, format: "integer" },
+      // Só entram os papéis que o funil tem. Um KPI zerado porque a etapa
+      // não foi reconhecida se leria como "ninguém agendou neste mês".
+      ...(presentes.has("qualificado")
+        ? [
+            {
+              key: "qualificados",
+              label: "Qualificados",
+              value: porPapel.qualificado,
+              format: "integer" as const,
+              semComparacao: true,
+              hint: "Negócios criados no período que estão hoje numa etapa de qualificação. Conta onde o negócio está agora, não por onde passou — o Kommo guarda só a etapa atual.",
+            },
+          ]
+        : []),
+      ...(presentes.has("agendamento")
+        ? [
+            {
+              key: "agendamentos",
+              label: "Agendamentos",
+              value: porPapel.agendamento,
+              format: "integer" as const,
+              semComparacao: true,
+              hint: "Negócios criados no período que estão hoje numa etapa de agendamento.",
+            },
+          ]
+        : []),
+      ...(presentes.has("proposta")
+        ? [
+            {
+              key: "propostas",
+              label: "Propostas",
+              value: porPapel.proposta,
+              format: "integer" as const,
+              semComparacao: true,
+              hint: "Negócios criados no período que estão hoje numa etapa de proposta ou orçamento.",
+            },
+          ]
+        : []),
+      ...(placar ? [placar.kpi] : []),
+      {
+        key: "recuperaveis",
+        label: "Perdas recuperáveis",
+        value: recuperaveis.length,
+        format: "integer",
+        semComparacao: true,
+        // Sem comparação de propósito: este número não tem lado bom. Subir
+        // pode ser "perdemos mais" ou "perdemos mais gente que volta", e a
+        // seta pintaria de verde ou de vermelho uma das duas sem saber qual.
+        // É uma fila de trabalho do mês, não um placar.
+        hint: "Negócios perdidos por preço, tempo ou área de cobertura — os motivos que voltam quando o orçamento, a agenda ou a cobertura mudam. Estão detalhados na tabela de motivos.",
+      },
+    ],
+    series,
+    seriesDefs: [
+      { key: "receita", label: "Receita", format: "currency", slot: 5 },
+      { key: "vendas", label: "Vendas", format: "integer", slot: 2 },
+    ],
+    funnel: funil,
+    tables: [
+      // Mesma safra da figura: a tabela ao lado dizer "GANHO 0" enquanto a
+      // figura diz o número da venda é o que faz a tela parecer errada.
+      montarFunil(safra, etapas, deEntrada),
+      // A figura acima em texto. São perguntas diferentes: a tabela de cima
+      // conta quem está parado em cada etapa, esta conta quem passou de uma
+      // para a outra — e é a segunda que responde onde o funil aperta.
+      ...(conversao ? [conversao] : []),
+      montarPerdas(perdidos),
+      montarOrigens(criados, ganhos, canais),
+      // Fora da lista quando não há cidade nenhuma: uma tabela de uma linha
+      // dizendo "Sem cidade registrada" ocupa a tela sem informar nada, e o
+      // aviso de operação já diz o que configurar.
+      ...(temLocalizacoes ? [montarLocalizacoes(criados, cidades)] : []),
+      // Por último: quem abre a tela de Vendas quer ver venda primeiro. O
+      // estado do encanamento interessa depois, a quem opera.
+      ...(placar ? [placar.tabela] : []),
+    ],
+    notices: avisos,
+  };
 }
 
 /**

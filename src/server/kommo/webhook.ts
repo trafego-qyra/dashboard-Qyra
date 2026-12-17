@@ -250,7 +250,7 @@ export async function eventosDaMudanca(mudancas: MudancaDeEtapa[]): Promise<Even
         };
       } catch {
         // Um negócio que a API não devolveu não pode derrubar os outros do
-        // mesmo lote. A varredura diária pega o que faltou.
+        // mesmo lote. A rota vê que faltou um e responde 500: o Kommo reenvia.
         return null;
       }
     }),
