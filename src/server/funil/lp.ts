@@ -19,6 +19,8 @@ import { excluir, inserir, selecionar } from "@/server/lib/supabase";
 
 const TABELA = "funil_lp";
 const RESUMO = "funil_lp_por_dia";
+/** Linhas por leitura do resumo; não passa do teto padrão do PostgREST (1.000). */
+const PAGINA = 1_000;
 
 /** Mesmo prazo da ponte de captura: passado isso, a linha não serve a nada. */
 const DIAS_ATE_O_EXPURGO = 90;
@@ -241,10 +243,20 @@ export async function resumoDoFunil(): Promise<FunilDaLpEstado> {
 
   const intervalo = periodo();
   try {
-    const linhas = await selecionar<LinhaDoResumo>(RESUMO, {
-      select: "dia,lp,etapa,sessoes",
-      and: `(dia.gte.${intervalo.from},dia.lte.${intervalo.to})`,
-    });
+    // O PostgREST corta a resposta no teto do projeto sem avisar: lê em
+    // páginas, em ordem fixa, até vir uma incompleta.
+    const linhas: LinhaDoResumo[] = [];
+    for (let pagina: LinhaDoResumo[] = [], offset = 0; ; offset += PAGINA) {
+      pagina = await selecionar<LinhaDoResumo>(RESUMO, {
+        select: "dia,lp,etapa,sessoes",
+        and: `(dia.gte.${intervalo.from},dia.lte.${intervalo.to})`,
+        order: "dia,lp,etapa",
+        limit: String(PAGINA),
+        offset: String(offset),
+      });
+      linhas.push(...pagina);
+      if (pagina.length < PAGINA) break;
+    }
     const funil = montarFunil(linhas, intervalo);
     return funil ? { estado: "ok", funil } : { estado: "vazio", periodo: intervalo };
   } catch (erro) {

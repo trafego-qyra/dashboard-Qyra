@@ -37,8 +37,9 @@ const JANELA_MS = 10 * 60 * 1000;
  * ataque escrito de outro jeito: o navegador lê como endereço absoluto.
  */
 function destinoSeguro(bruto: string): string | null {
-  if (!bruto.startsWith("/") || bruto.startsWith("//")) return null;
-  return bruto;
+  if (!bruto.startsWith("/")) return null;
+  // `/\` e `/<tab>/` também viram `//` no navegador: quem decide é o parser de URL.
+  return new URL(bruto, "http://x").origin === "http://x" ? bruto : null;
 }
 
 /**
